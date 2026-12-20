@@ -1,11 +1,11 @@
 /* Bump the version whenever the shipped app shell changes. */
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = `daily-discipline:offline:${SCOPE}:`;
-const CACHE = `${CACHE_PREFIX}1`;
+const CACHE = `${CACHE_PREFIX}2`;
 const INDEX = new URL('./index.html', SCOPE).href;
 const ASSETS = new Set([
   './index.html', './styles.css', './app.mjs', './calendar.mjs', './model.mjs',
-  './persistence.mjs', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
+  './persistence.mjs', './workflow.mjs', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
 ].map(path => new URL(path, SCOPE).href));
 
 self.addEventListener('install', event => {

@@ -65,8 +65,8 @@ test('generated IDs are unique and attempts to reuse an ID fail', () => {
 test('starter selection is explicit, and duplicates stay blocked after renaming and archiving', () => {
   let data = emptyData();
   assert.equal(data.habits.length, 0);
-  assert.equal(STARTERS.filter(habit => habit.type === 'build').length, 5);
-  assert.equal(STARTERS.filter(habit => habit.type === 'avoid').length, 4);
+  assert.equal(STARTERS.filter(habit => habit.type === 'build').length, 9);
+  assert.equal(STARTERS.filter(habit => habit.type === 'avoid').length, 5);
   data = addStarter(data, 'starter-reels', MON);
   data = editHabit(data, 'starter-reels', { name: 'No short videos', mask: EVERY_DAY }, MON);
   data = archiveHabit(data, 'starter-reels', MON);
@@ -81,7 +81,7 @@ test('renaming, editing, reordering and permanent deletion preserve unaffected r
   data = archiveHabit(data, 'second', MON);
   data = editHabit(data, 'first', { name: ' Run ', rule: '  2 km  ', type: 'avoid', mask: EVERY_DAY }, TUE);
   assert.deepEqual(data.habits[0], {
-    id: 'first', name: 'Run', rule: '2 km', type: 'build', created: MON, start: MON,
+    id: 'first', name: 'Run', rule: '2 km', routine: 'Anytime', cue: '', replacement: '', type: 'build', created: MON, start: MON,
     schedules: [[MON, EVERY_DAY]], activity: [[MON, true]], results: { [MON]: SUCCESS },
   });
   data = moveHabit(data, 'third', -1);

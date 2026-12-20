@@ -1,9 +1,11 @@
 import { addDays, isDate, ordinal, weekday } from './calendar.mjs';
 
 export const APP_ID = 'daily-discipline';
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 export const EVERY_DAY = 127;
 export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const ROUTINES = ['Morning', 'Daytime', 'Evening', 'Anytime'];
+const defaultDetails = { routine: 'Anytime', cue: '', replacement: '' };
 export const SUCCESS = 1;
 export const FAILURE = -1;
 
@@ -17,10 +19,23 @@ export const STARTERS = [
   ['junk-food', 'Junk food', 'avoid'],
   ['youtube', 'Unnecessary YouTube', 'avoid'],
   ['scrolling', 'Late-night scrolling', 'avoid'],
-].map(([key, name, type]) => ({ id: `starter-${key}`, name, type }));
+  ['bed', 'Make the bed', 'build'],
+  ['walk', 'Take a walk', 'build'],
+  ['stretch', 'Stretch', 'build'],
+  ['phone', 'Phone use immediately after waking', 'avoid'],
+  ['prepare', 'Prepare tomorrow’s essentials', 'build'],
+].map(([key, name, type]) => {
+  const category = ['wake', 'water', 'bed'].includes(key) ? 'Morning'
+    : ['exercise', 'walk', 'stretch'].includes(key) ? 'Physical routine'
+    : ['reels', 'youtube', 'scrolling', 'phone'].includes(key) ? 'Digital discipline'
+    : 'Personal discipline';
+  const routine = category === 'Morning' ? 'Morning' : category === 'Physical routine' ? 'Daytime'
+    : ['sleep', 'prepare', 'scrolling'].includes(key) ? 'Evening' : 'Anytime';
+  return { id: `starter-${key}`, name, type, category, routine };
+});
 
 export function emptyData() {
-  return { app: APP_ID, version: SCHEMA, habits: [], lastExport: null };
+  return { app: APP_ID, version: SCHEMA, habits: [], lastExport: null, grouped: true };
 }
 
 export function resultLabels(type) {
@@ -31,7 +46,7 @@ export function isMask(value) {
   return Number.isInteger(value) && value >= 1 && value <= EVERY_DAY;
 }
 
-function habitFields({ name, rule = '', mask = EVERY_DAY }) {
+function habitFields({ name, rule = '', mask = EVERY_DAY, routine = 'Anytime', cue = '', replacement = '' }) {
   if (typeof name !== 'string' || !name.trim() || name.length > 100) {
     throw new Error('Enter a habit name between 1 and 100 characters.');
   }
@@ -39,7 +54,11 @@ function habitFields({ name, rule = '', mask = EVERY_DAY }) {
     throw new Error('Use at most 250 characters for the success rule.');
   }
   if (!isMask(mask)) throw new Error('Select at least one weekday.');
-  return { name: name.trim(), rule: rule.trim() };
+  if (!ROUTINES.includes(routine)) throw new Error('Choose a routine group.');
+  if ([cue, replacement].some(text => typeof text !== 'string' || text.length > 250)) {
+    throw new Error('Use at most 250 characters for each action cue or replacement.');
+  }
+  return { name: name.trim(), rule: rule.trim(), routine, cue: cue.trim(), replacement: replacement.trim() };
 }
 
 function assertDate(date) {
@@ -122,7 +141,7 @@ export function editHabit(data, id, fields, today) {
   const habit = knownHabit(data, id);
   const { mask } = fields;
   if (!isMask(mask)) throw new Error('Select at least one weekday.');
-  const details = habitFields(fields);
+  const details = habitFields({ routine: habit.routine, cue: habit.cue, replacement: habit.replacement, ...fields });
   const schedules = habit.schedules;
   if (mask === schedules.at(-1)[1]) return withHabit(data, { ...habit, ...details });
   const next = addDays(today, 1);
@@ -136,13 +155,15 @@ export function editHabit(data, id, fields, today) {
   return withHabit(data, revised);
 }
 
-export function moveHabit(data, id, direction) {
+export function moveHabit(data, id, direction, withinRoutine = false) {
   const habit = knownHabit(data, id);
   if (isArchived(habit) || (direction !== -1 && direction !== 1)) return data;
   const habits = [...data.habits];
   const from = habits.indexOf(habit);
   let to = from + direction;
-  while (habits[to] && isArchived(habits[to])) to += direction;
+  while (habits[to] && (isArchived(habits[to]) || (withinRoutine && habits[to].routine !== habit.routine))) {
+    to += direction;
+  }
   if (!habits[to]) return data;
   [habits[from], habits[to]] = [habits[to], habits[from]];
   return { ...data, habits };
@@ -263,7 +284,7 @@ function opportunities(first, last, mask) {
 
 export function lifetimeStats(habit, today) {
   const successes = Object.keys(habit.results)
-    .filter(day => day <= today && habit.results[day] === SUCCESS).sort();
+    .filter(day => day <= today && habit.results[day] === SUCCESS).sort().map(ordinal);
   const cutoff = ordinal(today) - (habit.results[today] === undefined ? 1 : 0);
   let successful = 0;
   let eligible = 0;
@@ -290,7 +311,7 @@ export function lifetimeStats(habit, today) {
       const following = habit.schedules[j + 1]?.[0];
       const segmentEnd = Math.min(last, following ? ordinal(following) - 1 : last);
       while (resultIndex < successes.length) {
-        const day = ordinal(successes[resultIndex]);
+        const day = successes[resultIndex];
         if (day > segmentEnd) break;
         resultIndex += 1;
         if (day < segmentStart) continue;
@@ -337,14 +358,18 @@ export function validTimestamp(value) {
 }
 
 export function validateData(data) {
-  exactObject(data, ['app', 'version', 'habits', 'lastExport']);
-  if (data.app !== APP_ID || data.version !== SCHEMA) throw new Error('Unrecognized application or schema version.');
+  const legacy = data?.version === 1;
+  exactObject(data, ['app', 'version', 'habits', 'lastExport', ...(legacy ? [] : ['grouped'])]);
+  if (data.app !== APP_ID || (!legacy && data.version !== SCHEMA)) {
+    throw new Error('Unrecognized application or schema version.');
+  }
+  if (!legacy && typeof data.grouped !== 'boolean') throw new Error('Invalid routine preference.');
   if (!Array.isArray(data.habits) || (data.lastExport !== null && !validTimestamp(data.lastExport))) {
     throw new Error('The save has invalid habits or backup information.');
   }
   const ids = new Set();
   for (const habit of data.habits) {
-    exactObject(habit, ['id', 'name', 'rule', 'type', 'created', 'start', 'schedules', 'activity', 'results']);
+    exactObject(habit, ['id', 'name', 'rule', 'type', 'created', 'start', 'schedules', 'activity', 'results', ...(legacy ? [] : Object.keys(defaultDetails))]);
     if (!isId(habit.id) || ids.has(habit.id)) throw new Error('The save contains an invalid or duplicate habit ID.');
     ids.add(habit.id);
     if (habit.type !== 'build' && habit.type !== 'avoid') throw new Error('A habit has an invalid type.');
@@ -365,4 +390,13 @@ export function validateData(data) {
     }
   }
   return data;
+}
+
+export function migrateData(data) {
+  validateData(data);
+  if (data.version === SCHEMA) return data;
+  return validateData({
+    ...data, version: SCHEMA, grouped: true,
+    habits: data.habits.map(habit => ({ ...habit, ...defaultDetails })),
+  });
 }

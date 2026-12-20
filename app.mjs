@@ -1,12 +1,14 @@
 import {
-  FIRST_DATE, LAST_DATE, addDays, calendarDate, isDate, localDate, untilMidnight, weekStart,
+  FIRST_DATE, LAST_DATE, addDays, calendarDate, isDate, localDate, ordinal, weekday, untilMidnight, weekStart,
 } from './calendar.mjs';
 import {
-  EVERY_DAY, FAILURE, STARTERS, SUCCESS, WEEKDAYS, activeAt, addHabit, addStarter,
-  archiveHabit, combinedStats, dailySummary, deleteHabit, editHabit, emptyData, isArchived,
+  EVERY_DAY, FAILURE, ROUTINES, STARTERS, SUCCESS, WEEKDAYS, addHabit, addStarter,
+  archiveHabit, dailySummary, deleteHabit, editHabit, emptyData, isArchived, scheduleAt,
   lifetimeStats, moveHabit, record, restoreHabit, resultLabels, starterExists, statusAt, weeklyStats,
 } from './model.mjs';
 import { SAVE_KEY, createStore, makeBackup, readBackup, resultCount, withSaveLock } from './persistence.mjs';
+
+import { PERIODS, dailyRows, dayTotals, insights, isScheduled, periodStart, periodStats, recovery } from './workflow.mjs';
 
 const $ = id => document.getElementById(id);
 const store = createStore(() => window.localStorage);
@@ -18,7 +20,6 @@ const historyLabels = {
   success: ['✓', 'Success'], failure: ['×', 'Explicit failure'], missed: ['!', 'Missed, unmarked'],
   pending: ['○', 'Pending'], rest: ['–', 'Rest'], inactive: ['/', 'Inactive'], future: ['·', 'Future'],
 };
-const legendLabels = { ...historyLabels, missed: ['!', 'Missed'] };
 const typeName = type => type === 'build' ? 'Build' : 'Avoid';
 const lifetimeCache = new WeakMap();
 
@@ -68,9 +69,12 @@ function loaded() {
 function load() {
   try {
     const latest = store.read();
-    if (session?.raw !== latest.raw) rawDownloaded = undefined;
+    if (session?.raw !== latest.raw) {
+      rawDownloaded = undefined;
+      recentAction = null;
+    }
     session = latest;
-    showMessage('storage-message', loaded() ? '' : 'The saved data could not be read safely.');
+    showMessage('storage-message', loaded() ? '' : latest.newer ? 'This save needs a newer version of Daily Discipline. Close older tabs and reopen the app.' : 'The saved data could not be read safely.');
   } catch (error) {
     session = undefined;
     showMessage('storage-message', error.message);
@@ -82,70 +86,6 @@ function ratio({ successful, eligible, percent }) {
   return eligible ? `${successful}/${eligible} · ${percent}%` : '—';
 }
 
-function summaryItem(label, value, className) {
-  const item = node('div', undefined, className);
-  item.append(node('dt', label), node('dd', value));
-  return item;
-}
-
-function renderDaily(habits) {
-  setDate('selected-date', selected);
-  $('date-picker').value = selected;
-  $('previous-day').disabled = selected === FIRST_DATE;
-  $('next-day').disabled = selected === LAST_DATE;
-  $('today').disabled = selected === today;
-  const totals = dailySummary(habits, selected, today);
-  $('daily-summary').hidden = !totals.scheduled;
-  $('daily-summary').replaceChildren(...(totals.scheduled ? [
-    summaryItem('Scheduled', totals.scheduled),
-    summaryItem('Successes', totals.success),
-    summaryItem('Explicit failures', totals.failure),
-    summaryItem(selected < today ? 'Missed, unmarked' : 'Pending', totals.missed + totals.pending),
-    summaryItem('Completion', `${totals.percent}%`),
-  ] : []));
-  showMessage('daily-empty', selected > today ? (totals.scheduled
-    ? 'Recording opens on this date.' : 'No habits are scheduled for this future date.')
-    : totals.scheduled ? '' : 'No habits scheduled for this date.');
-}
-
-function renderWeek(weeks) {
-  const current = weekStart(today);
-  const end = addDays(monday, 6) ?? LAST_DATE;
-  $('week-range').textContent = shortDate.formatRange(calendarDate(monday), calendarDate(end));
-  $('previous-week').disabled = !addDays(monday, -7);
-  $('next-week').disabled = monday >= current;
-  $('current-week').disabled = monday === current;
-  $('combined').textContent = ratio(combinedStats(weeks));
-}
-
-function renderLegend() {
-  for (const [status, [symbol, label]] of Object.entries(legendLabels)) {
-    const item = node('li');
-    const marker = node('span', symbol, `marker ${status}`);
-    marker.setAttribute('aria-hidden', 'true');
-    item.append(marker, node('span', label));
-    $('legend').append(item);
-  }
-}
-
-function renderHistory(habit, week) {
-  const history = node('ul', undefined, 'history');
-  history.setAttribute('aria-label', `Weekly history for ${habit.name}`);
-  for (let index = 0; index < week.days.length; index += 1) {
-    const { date, status } = week.days[index];
-    const [symbol, label] = historyLabels[status];
-    const day = node('li', undefined, 'history-day');
-    day.title = date ? `${fullDate.format(calendarDate(date))} · ${label}` : label;
-    const dayLabel = node('span', WEEKDAYS[index].slice(0, 3), 'history-label');
-    const marker = node('span', symbol, `marker ${status}`);
-    dayLabel.setAttribute('aria-hidden', 'true');
-    marker.setAttribute('aria-hidden', 'true');
-    day.append(dayLabel, marker, node('span', day.title, 'sr-only'));
-    history.append(day);
-  }
-  return history;
-}
-
 function cachedLifetime(habit) {
   const cached = lifetimeCache.get(habit);
   if (cached?.today === today) return cached.stats;
@@ -154,169 +94,12 @@ function cachedLifetime(habit) {
   return stats;
 }
 
-function renderHabit(habit, week, detailsOpen) {
-  const item = node('li', undefined, 'habit');
-  const title = node('div', undefined, 'habit-title');
-  title.append(node('h3', habit.name), node('p', typeName(habit.type), 'muted'));
-  if (habit.rule) title.append(node('p', habit.rule, 'rule'));
-
-  const controls = node('div', undefined, 'record');
-  controls.setAttribute('role', 'group');
-  controls.setAttribute('aria-label', `Record ${habit.name}`);
-  const status = statusAt(habit, selected, today);
-  const [positive, negative] = resultLabels(habit.type);
-  const dailyLabel = {
-    success: positive, failure: `Marked ${negative.toLowerCase()}`,
-    missed: 'Missed · unmarked', pending: 'Pending', rest: 'Rest day',
-    inactive: selected < habit.start ? 'Before tracking started' : 'Inactive', future: 'Future date',
-  }[status];
-  controls.append(node('p', dailyLabel, `record-status ${status}`));
-
-  if (['success', 'failure', 'missed', 'pending'].includes(status)) {
-    const actions = node('div', undefined, 'controls');
-    const date = selected;
-    const mark = value => persist(previous => store.save(
-      previous, data => record(data, habit.id, date, value, localDate()),
-    ));
-    for (const [label, value, state] of [[positive, SUCCESS, 'success'], [negative, FAILURE, 'failure']]) {
-      const action = button(label, () => mark(value), {
-        className: `mark ${state}`, label: `${label} for ${habit.name}`, focus: `${habit.id}-${state}`,
-      });
-      action.setAttribute('aria-pressed', String(status === state));
-      actions.append(action);
-    }
-    if (status === 'success' || status === 'failure') {
-      actions.append(button('Clear', () => mark(null), { label: `Clear result for ${habit.name}`, focus: `${habit.id}-clear` }));
-    }
-    controls.append(actions);
-  }
-
-  const weekly = node('div', undefined, 'habit-week');
-  weekly.append(renderHistory(habit, week));
-  const stats = cachedLifetime(habit);
-  const details = node('details', undefined, 'habit-stats');
-  details.dataset.habit = habit.id;
-  details.open = detailsOpen.has(habit.id);
-  const summary = node('summary', `Streak ${stats.current} · Best ${stats.longest}`);
-  summary.dataset.focus = `${habit.id}-stats`;
-  const counts = node('dl', undefined, 'lifetime');
-  counts.append(
-    summaryItem('Successful days', stats.successful),
-    summaryItem('Unsuccessful scheduled days', stats.unsuccessful),
-    summaryItem('Lifetime consistency', ratio(stats)),
-  );
-  details.append(summary, counts);
-  const statsLine = node('p', `Weekly consistency ${ratio(week)}`, 'weekly-consistency');
-  weekly.append(statsLine, details);
-  item.append(title, controls, weekly);
-  return item;
-}
-
-function renderTracker() {
-  const { habits } = session.data;
-  const weeks = habits.map(habit => weeklyStats(habit, monday, today));
-  renderDaily(habits);
-  renderWeek(weeks);
-  const detailsOpen = new Set(Array.from($('habits').querySelectorAll('details[open]'), element => element.dataset.habit));
-  const rows = [];
-  for (let i = 0; i < habits.length; i += 1) {
-    const habit = habits[i];
-    const week = weeks[i];
-    if (!isArchived(habit) || activeAt(habit, selected) || week.days.some(day => day.date && activeAt(habit, day.date))) {
-      rows.push(renderHabit(habit, week, detailsOpen));
-    }
-  }
-  $('habits').replaceChildren(...rows);
-  showMessage('habits-empty', rows.length ? '' : habits.length
-    ? 'No habits in this view. Archived habits can be restored below.'
-    : 'Add your first habit, or choose a starter habit under Manage habits.');
-}
-
-function changeHabit(update) {
-  return persist(previous => store.save(previous, data => update(data, localDate())));
-}
-
-function renderManagement() {
-  const active = session.data.habits.filter(habit => !isArchived(habit));
-  const archived = session.data.habits.filter(isArchived);
-  const activeRows = active.map((habit, index) => {
-    const item = node('li');
-    const name = node('span', habit.name);
-    const group = node('div', undefined, 'controls');
-    for (const [label, key, handler, disabled] of [
-      ['Edit', 'edit', event => openHabit(habit, event.currentTarget)],
-      ['Move up', 'up', () => changeHabit(data => moveHabit(data, habit.id, -1)), index === 0],
-      ['Move down', 'down', () => changeHabit(data => moveHabit(data, habit.id, 1)), index === active.length - 1],
-      ['Archive', 'archive', () => changeHabit((data, date) => archiveHabit(data, habit.id, date))],
-    ]) {
-      group.append(button(label, handler, { label: `${label} ${habit.name}`, disabled, focus: `${habit.id}-${key}` }));
-    }
-    item.append(name, group);
-    return item;
-  });
-  const archivedRows = archived.map(habit => {
-    const item = node('li');
-    const group = node('div', undefined, 'controls');
-    group.append(
-      button('Restore', () => changeHabit((data, date) => restoreHabit(data, habit.id, date)), {
-        label: `Restore ${habit.name}`, focus: `${habit.id}-restore`,
-      }),
-      button('Delete permanently', event => confirmAction({
-        title: 'Delete habit?',
-        description: `“${habit.name}” and all its results will be permanently deleted from the current save. Export a backup first if you want to keep them.`,
-        label: 'Delete habit', trigger: event.currentTarget,
-        run: previous => store.save(previous, data => deleteHabit(data, habit.id)),
-        success: 'Habit deleted.',
-      }), { className: 'danger', label: `Delete permanently ${habit.name}`, focus: `${habit.id}-delete` }),
-    );
-    item.append(node('span', habit.name), group);
-    return item;
-  });
-  $('active-habits').replaceChildren(...(activeRows.length ? activeRows : [node('li', 'No active habits.', 'muted')]));
-  $('archived-habits').replaceChildren(...(archivedRows.length ? archivedRows : [node('li', 'No archived habits.', 'muted')]));
-  $('archive-count').textContent = archived.length ? `(${archived.length})` : '';
-  $('starters').replaceChildren(...STARTERS.map(starter => {
-    const item = node('li');
-    const alreadyAdded = starterExists(session.data, starter);
-    item.append(node('span', `${starter.name} · ${typeName(starter.type)}`),
-      button(alreadyAdded ? 'Added' : 'Add', () => changeHabit((data, date) => addStarter(data, starter.id, date)), {
-        disabled: alreadyAdded, label: `${alreadyAdded ? 'Added' : 'Add'} starter ${starter.name}`,
-        focus: starter.id,
-      }));
-    return item;
-  }));
-}
-
 function renderBackup() {
   const { data, raw, rollback } = session;
   $('last-export').textContent = data.lastExport ? timestamp.format(new Date(data.lastExport)) : 'Never';
   const bytes = raw === null ? 0 : 2 * (raw.length + SAVE_KEY.length);
   $('storage-size').textContent = bytes < 1024 ? `${bytes} B` : `${sizes.format(bytes / 1024)} KiB`;
   $('restore-save').disabled = !rollback;
-}
-
-function render() {
-  const focused = document.activeElement?.dataset.focus;
-  setDate('current-date', today);
-  $('tracker').hidden = !loaded();
-  $('add-habit').disabled = !loaded();
-  $('recovery').hidden = !session || loaded();
-  if (loaded()) {
-    renderTracker();
-    renderManagement();
-    renderBackup();
-  } else if (session) {
-    const needsDownload = rawDownloaded !== session.raw;
-    $('recover-previous').disabled = needsDownload || !session.rollback;
-    $('recover-import').disabled = needsDownload;
-    $('recover-reset').disabled = needsDownload;
-  }
-  if (focused && !document.activeElement?.dataset.focus && !focusAfterRender(focused)) {
-    if (focused.endsWith('-archive') || focused.endsWith('-delete')) $('archive').querySelector('summary').focus();
-    else if (focused.endsWith('-restore') || focused.endsWith('-up') || focused.endsWith('-down')) {
-      $('manage').querySelector('summary').focus();
-    } else if (focused.startsWith('starter-')) $('starter-details').querySelector('summary').focus();
-  }
 }
 
 function focusAfterRender(key) {
@@ -335,30 +118,14 @@ function refreshClock() {
   if (next !== today) {
     if (selected === today) selected = next;
     if (monday === weekStart(today) || monday > weekStart(next)) monday = weekStart(next);
+    const oldMonth = today.slice(0, 7) + '-01';
+    const newMonth = next.slice(0, 7) + '-01';
+    if (month === oldMonth || month > newMonth) month = newMonth;
     today = next;
     render();
   }
   clearTimeout(midnightTimer);
   midnightTimer = setTimeout(refreshClock, untilMidnight(now) + 25);
-}
-
-function selectDay(date) {
-  if (!isDate(date)) {
-    $('date-picker').value = selected;
-    return;
-  }
-  selected = date;
-  const week = weekStart(date);
-  const current = weekStart(today);
-  monday = week > current ? current : week;
-  renderTracker();
-}
-
-function selectWeek(week) {
-  if (week && week <= weekStart(today)) {
-    monday = week;
-    renderTracker();
-  }
 }
 
 async function persist(action, {
@@ -372,19 +139,26 @@ async function persist(action, {
   writing = true;
   showMessage(errorId);
   if (errorId !== 'message') showMessage('message');
+  showMessage('tool-message');
   try {
     const saved = await withSaveLock(navigator.locks, () => action(previous));
+    if (recentAction?.raw === previous.raw && saved.raw !== previous.raw) {
+      const affectedBefore = previous.data?.habits.find(habit => habit.id === recentAction.id);
+      const affectedAfter = saved.data?.habits.find(habit => habit.id === recentAction.id);
+      recentAction = affectedBefore && affectedAfter && saved.rollback === previous.rollback
+        && affectedBefore.results === affectedAfter.results
+        ? { ...recentAction, raw: saved.raw } : null;
+    }
     session = saved;
     rawDownloaded = undefined;
-    if (onSuccess) onSuccess();
+    if (onSuccess) onSuccess(saved);
     showMessage('storage-message');
-    showMessage('message', success);
+    showMessage($('tool-dialog').open ? 'tool-message' : 'message', success);
     refreshClock();
     render();
   } catch (error) {
     if (error.code === 'stale' || error.code === 'unverified') load();
-    showMessage(errorId, errorPrefix + error.message);
-    if (errorId === 'message') $(errorId).scrollIntoView({ block: 'nearest' });
+    showMessage(errorId === 'message' && $('tool-dialog').open ? 'tool-message' : errorId, errorPrefix + error.message);
   } finally {
     writing = false;
   }
@@ -393,8 +167,6 @@ async function persist(action, {
 function focusTrigger(trigger) {
   if (trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
   else if (trigger?.dataset.focus && focusAfterRender(trigger.dataset.focus)) return;
-  else if (trigger?.closest('#archive')) $('archive').querySelector('summary').focus({ preventScroll: true });
-  else if (trigger?.closest('#manage')) $('manage').querySelector('summary').focus({ preventScroll: true });
   else if (loaded()) $('add-habit').focus({ preventScroll: true });
 }
 
@@ -406,12 +178,16 @@ function openHabit(habit, trigger) {
   $('success-rule').value = habit?.rule ?? '';
   $('habit-type').value = habit?.type ?? 'build';
   $('habit-type').disabled = Boolean(habit);
-  const help = habit ? 'Habit type stays fixed to preserve the meaning of past results.'
-    : 'Build something you want to do, or Avoid something you want to skip.';
-  $('habit-type-help').textContent = help;
-  $('habit-type').setAttribute('aria-describedby', 'habit-type-help');
+  $('habit-type-help').hidden = !habit;
+  $('habit-type-help').textContent = 'Type is fixed. Schedule changes take effect tomorrow.';
+  $('routine').value = habit?.routine ?? 'Anytime';
+  $('cue').value = habit?.cue ?? '';
+  $('replacement').value = habit?.replacement ?? '';
+  $('habit-extra').open = Boolean(habit?.rule || habit?.cue || habit?.replacement);
   const mask = habit?.schedules.at(-1)[1] ?? EVERY_DAY;
+  $('schedule').value = [127, 31, 96].includes(mask) ? String(mask) : 'custom';
   for (const input of $('weekdays').querySelectorAll('input')) input.checked = Boolean(mask & Number(input.value));
+  updatePreview();
   showMessage('habit-form-error');
   $('habit-dialog').showModal();
 }
@@ -477,8 +253,7 @@ async function previewImport() {
       success: 'Backup imported and verified.',
     });
   } catch (error) {
-    showMessage('message', `Import failed. ${error.message}`);
-    $('message').scrollIntoView({ block: 'nearest' });
+    showMessage($('tool-dialog').open ? 'tool-message' : 'message', `Import failed. ${error.message}`);
   }
 }
 
@@ -510,7 +285,9 @@ $('habit-form').addEventListener('submit', event => {
   event.preventDefault();
   const mask = Array.from($('weekdays').querySelectorAll('input:checked'))
     .reduce((sum, input) => sum | Number(input.value), 0);
-  const fields = { name: $('habit-name').value, rule: $('success-rule').value, type: $('habit-type').value, mask };
+  const fields = { name: $('habit-name').value, rule: $('success-rule').value, type: $('habit-type').value,
+    mask: $('schedule').value === 'custom' ? mask : Number($('schedule').value),
+    routine: $('routine').value, cue: $('cue').value, replacement: $('replacement').value };
   const { habit, previous } = editing;
   persist(snapshot => store.save(snapshot, data => habit
     ? editHabit(data, habit.id, fields, localDate()) : addHabit(data, fields, localDate())), {
@@ -532,14 +309,6 @@ $('confirm-form').addEventListener('submit', event => {
     previous, errorId: 'confirm-error', success, onSuccess: () => $('confirm-dialog').close(),
   });
 });
-
-$('previous-day').addEventListener('click', () => selectDay(addDays(selected, -1)));
-$('next-day').addEventListener('click', () => selectDay(addDays(selected, 1)));
-$('today').addEventListener('click', () => selectDay(today));
-$('date-picker').addEventListener('change', event => selectDay(event.target.value));
-$('previous-week').addEventListener('click', () => selectWeek(addDays(monday, -7)));
-$('next-week').addEventListener('click', () => selectWeek(addDays(monday, 7)));
-$('current-week').addEventListener('click', () => selectWeek(weekStart(today)));
 
 $('export-backup').addEventListener('click', exportBackup);
 $('import-backup').addEventListener('click', event => chooseBackup(event.currentTarget));
@@ -583,9 +352,6 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pageshow', refreshClock);
 
-renderLegend();
-load();
-refreshClock();
 
 if ('serviceWorker' in navigator) {
   const offline = $('offline-status');
@@ -607,4 +373,685 @@ if ('serviceWorker' in navigator) {
   });
 } else {
   $('offline-status').textContent = 'Unavailable on this browser or connection';
+}
+
+let view = 'today';
+let filter = 'all';
+let recentAction = null;
+let month = today.slice(0, 7) + '-01';
+let progressHabit = '';
+let period = 'week';
+let tool = null;
+let toolTrigger;
+const collapsed = new Set();
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const titleByTool = {
+  manage: 'Manage Habits', archive: 'Archived Habits', starters: 'Starter Habits',
+  backup: 'Data & Backup', preferences: 'Preferences', summary: 'Daily Summary',
+};
+
+function labeled(element, label) {
+  element.setAttribute('aria-label', label);
+  return element;
+}
+
+function pressed(element, enabled) {
+  element.setAttribute('aria-pressed', String(enabled));
+  return element;
+}
+
+function setView(next) {
+  view = next;
+  if (next === 'today') {
+    selected = today;
+    filter = 'all';
+  }
+  render();
+}
+
+function selectDay(day) {
+  if (isDate(day)) selected = day;
+  filter = 'all';
+  render();
+}
+
+function dayWindow(start, count) {
+  return Array.from({ length: count }, (_, index) => addDays(start, index));
+}
+
+function renderToday(habits) {
+  const future = selected > today;
+  const totals = dayTotals(habits, selected, today);
+  const strip = $('date-strip');
+  const focus = document.activeElement?.dataset.focus;
+  setDate('selected-date', selected);
+  $('date-picker').value = selected;
+  $('previous-day').disabled = selected === FIRST_DATE;
+  $('next-day').disabled = selected === LAST_DATE;
+  $('today').hidden = selected === today;
+  strip.replaceChildren(...dayWindow(weekStart(selected), 7).map((day, index) => {
+    const date = node('span', day?.slice(-2).replace(/^0/, '') ?? '');
+    const total = day ? dayTotals(habits, day, today) : null;
+    const state = !day || day > today ? 'future' : total.perfect ? 'success' : total.success ? 'partial'
+      : total.failure || total.missed ? 'failure' : total.scheduled ? 'pending' : 'rest';
+    const control = pressed(button(undefined, () => selectDay(day), {
+      disabled: !day, label: day ? `${fullDate.format(calendarDate(day))}, ${day > today ? 'future' : `${total.success} of ${total.scheduled} completed`}` : 'Unavailable',
+      focus: `day-${day}`,
+    }), day === selected);
+    control.append(node('span', WEEKDAYS[index].slice(0, 3)), date, node('span', undefined, `dot ${state}`));
+    return control;
+  }));
+
+  const summary = $('daily-summary');
+  const heading = node('div', undefined, 'summary-heading');
+  heading.append(node('strong', totals.scheduled && !future ? `${totals.success} of ${totals.scheduled} completed` :
+    totals.scheduled ? `${totals.scheduled} scheduled` : 'No habits scheduled'));
+  if (!future && totals.scheduled) heading.append(node('strong', `${totals.percent}%`));
+  summary.replaceChildren(heading);
+  if (!future && totals.scheduled) {
+    const meter = labeled(node('progress'), 'Scheduled habits completed');
+    meter.max = totals.scheduled;
+    meter.value = totals.success;
+    summary.append(meter);
+  }
+  const summaryText = future ? 'Future date · Read only'
+    : !totals.scheduled ? ''
+    : totals.perfect ? 'All scheduled habits completed.'
+    : totals.allRecorded ? `${totals.failure} unsuccessful · All habits recorded.`
+    : !totals.recorded && selected === today ? `${totals.remaining} remaining · No results recorded yet.`
+    : [
+      `${totals.failure} unsuccessful`,
+      selected === today ? `${totals.pending} remaining` : `${totals.missed} unmarked`,
+    ].join(' · ');
+  if (summaryText) summary.append(node('p', summaryText, 'muted'));
+
+  const futureRows = future ? habits.filter(habit => isScheduled(statusAt(habit, selected, selected)))
+    .map(habit => ({ habit, status: 'future' })) : [];
+  const rows = future ? futureRows : dailyRows(habits, selected, today, filter);
+  $('filters').hidden = future || !totals.scheduled;
+  $('undo').disabled = !recentAction;
+  $('filters').replaceChildren(...[
+    ['all', 'All', totals.scheduled], ['remaining', 'Remaining', totals.remaining], ['recorded', 'Recorded', totals.recorded],
+  ].map(([key, label, count]) => pressed(button(`${label} ${count}`, () => {
+    filter = key;
+    render();
+  }, { focus: `filter-${key}` }), filter === key)));
+
+  const content = $('habits');
+  content.replaceChildren();
+  if (!rows.length && filter !== 'all' && !future) {
+    const empty = node('div', undefined, 'filter-empty');
+    empty.append(node('p', filter === 'remaining' ? 'All scheduled habits have a recorded result.' : 'No habits recorded for this date.'),
+      button('Show all', () => { filter = 'all'; render(); }, { className: 'quiet' }));
+    content.append(empty);
+  }
+  const grouped = session.data.grouped;
+  for (const name of grouped ? ROUTINES : ['All habits']) {
+    const group = grouped ? rows.filter(({ habit }) => habit.routine === name) : rows;
+    if (!group.length) continue;
+    const list = node('ul', undefined, 'habit-list');
+    list.append(...group.map(renderHabit));
+    if (grouped) {
+      const source = habits.filter(habit => habit.routine === name);
+      const count = dayTotals(source, selected, today);
+      const details = node('details', undefined, 'routine');
+      details.open = !collapsed.has(name);
+      const caption = node('summary');
+      caption.append(node('strong', name), node('span', future ? `${count.scheduled} scheduled` :
+        `${count.success}/${count.scheduled} completed`, 'muted'));
+      details.append(caption, list);
+      details.addEventListener('toggle', () => {
+        if (!details.isConnected) return;
+        if (details.open) collapsed.delete(name);
+        else collapsed.add(name);
+      });
+      content.append(details);
+    } else content.append(list);
+  }
+  const rest = habits.filter(habit => statusAt(habit, selected, future ? selected : today) === 'rest');
+  $('rest').hidden = rest.length === 0;
+  $('rest-title').textContent = `${selected === today ? 'Rest Today' : 'Rest'} · ${rest.length}`;
+  $('rest-list').replaceChildren(...rest.map(habit => node('li', habit.name)));
+  $('daily-copy').hidden = future;
+  if (focus && !document.activeElement?.dataset.focus) focusAfterRender(focus);
+}
+
+function renderHabit({ habit, status }) {
+  const row = node('li', undefined, 'habit');
+  const info = node('div', undefined, 'habit-info');
+  const title = node('div', undefined, 'habit-title');
+  const streak = cachedLifetime(habit).current;
+  title.append(button(habit.name, event => openTool('habit', event.currentTarget, habit.id),
+    { className: 'habit-name', focus: `${habit.id}-name` }));
+  if (streak) title.append(labeled(node('span', `Streak ${streak}`, 'streak'), `Current streak: ${streak} scheduled days`));
+  info.append(title);
+  const cue = habit.type === 'build' ? habit.cue : '';
+  if (status === 'pending' && (cue || habit.rule)) info.append(node('p', cue || habit.rule, 'habit-cue'));
+  const previous = selected === today && status === 'pending' ? recovery(habit, today) : null;
+  if (previous) info.append(node('p', previous === 'missed' ? 'Previous result unmarked' :
+    habit.type === 'build' ? 'Missed last time' : 'Slipped last time', 'recovery-cue'));
+  row.append(info);
+  if (status === 'future') return row;
+  const actions = node('div', undefined, 'habit-actions');
+  actions.append(...resultButtons(habit, selected, status));
+
+  const menu = node('details', undefined, 'menu habit-menu');
+  const trigger = labeled(node('summary', '⋯'), `Options for ${habit.name}`);
+  const items = node('div', undefined, 'menu-items');
+  items.append(button('Clear result', () => {
+    menu.open = false;
+    logResult(habit.id, selected, null);
+  }, { disabled: status !== 'success' && status !== 'failure' }));
+  if (habit.type === 'avoid' && habit.replacement) {
+    items.append(button('Show alternative', () => {
+      menu.open = false;
+      openTool('alternative', trigger, habit.id);
+    }));
+  }
+  items.append(button('Edit habit', () => { menu.open = false; openHabit(habit, trigger); }));
+  menu.append(trigger, items);
+  actions.append(menu);
+  row.append(actions);
+  return row;
+}
+
+function resultButtons(habit, day, status, clear = false) {
+  const [success, failure] = resultLabels(habit.type);
+  const options = [[`✓ ${success}`, SUCCESS, 'success'], [`× ${failure}`, FAILURE, 'failure']];
+  return [
+    ...options.map(([label, value, key]) => pressed(button(label, () => logResult(habit.id, day, value), {
+      className: `result ${key}`, focus: `${habit.id}-${key}${clear ? '-editor' : ''}`,
+    }), status === key)),
+    ...(clear ? [button('Clear result', () => logResult(habit.id, day, null), { disabled: status !== 'success' && status !== 'failure' })] : []),
+  ];
+}
+
+function logResult(id, day, value) {
+  const before = session.data.habits.find(habit => habit.id === id)?.results[day] ?? null;
+  if (before === value) return;
+  persist(previous => store.save(previous, data => record(data, id, day, value, localDate())), {
+    onSuccess: ({ raw }) => { recentAction = { raw, id, day, before }; },
+  });
+}
+
+function undo() {
+  if (!recentAction) return;
+  const action = recentAction;
+  persist(previous => store.undo(previous, action, localDate()), {
+    onSuccess: () => { recentAction = null; },
+  });
+}
+
+function dateSpan(start, end) {
+  const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${format.format(calendarDate(start))} – ${shortDate.format(calendarDate(end))}`;
+}
+
+function offsetMonth(date, direction) {
+  const value = calendarDate(date);
+  value.setUTCMonth(value.getUTCMonth() + direction);
+  const next = value.toISOString().split('T')[0];
+  return isDate(next) ? next : null;
+}
+
+let overviewCache;
+function renderProgress(habits) {
+  const filterControl = $('habit-filter');
+  filterControl.replaceChildren(new Option('All habits', ''), ...habits.map(habit =>
+    new Option(habit.name + (isArchived(habit) ? ' (archived)' : ''), habit.id)));
+  if (!habits.some(habit => habit.id === progressHabit)) progressHabit = '';
+  filterControl.value = progressHabit;
+  $('period').value = period;
+  const scope = progressHabit ? habits.filter(habit => habit.id === progressHabit) : habits;
+  const first = periodStart(period, today, scope);
+  if (overviewCache?.habits !== habits || overviewCache?.today !== today ||
+      overviewCache?.period !== period || overviewCache?.habit !== progressHabit) {
+    overviewCache = { habits, today, period, habit: progressHabit,
+      stats: periodStats(scope, first, today, today, period === 'lifetime'), observations: insights(scope, today) };
+  }
+  const { stats, observations } = overviewCache;
+  function metric(label, value) {
+    const item = node('div', undefined, 'metric');
+    item.append(node('span', label, 'muted'), node('strong', value));
+    return item;
+  }
+  $('overview').replaceChildren(
+    metric('Consistency', stats.eligible ? `${stats.percent}% · ${stats.successful}/${stats.eligible}` : '— · 0/0'),
+    metric('Successful', stats.successful), metric('Explicit failures', stats.failures),
+    metric('Unmarked misses', stats.missed), metric('Perfect days', `${stats.perfect}/${stats.days}`),
+  );
+  renderMatrix(scope);
+  renderMonth(scope);
+  $('insights').hidden = !observations.length;
+  $('observations').replaceChildren(...observations.map(value => node('li', value)));
+}
+
+function renderMatrix(habits) {
+  const dates = dayWindow(monday, 7);
+  $('current-week').textContent = dateSpan(monday, dates.filter(Boolean).at(-1));
+  $('previous-week').disabled = !addDays(monday, -7);
+  $('next-week').disabled = !addDays(monday, 7) || addDays(monday, 7) > weekStart(today);
+  const table = labeled(node('table'), 'Weekly habit history');
+  const header = table.createTHead().insertRow();
+  for (const [index, name] of ['Habit', ...WEEKDAYS.map(day => day.slice(0, 2)), 'Result'].entries()) {
+    const th = node('th', name, index > 0 && index <= 7 ? 'day-column' : '');
+    th.scope = 'col';
+    if (dates[index - 1] === today) th.classList.add('current-day');
+    if (index > 0 && index <= 7) th.title = WEEKDAYS[index - 1];
+    header.append(th);
+  }
+  const body = table.createTBody();
+  for (const habit of habits) {
+    const week = weeklyStats(habit, monday, today);
+    if (week.days.every(({ status }) => status === 'inactive' || status === 'future')) continue;
+    const row = body.insertRow();
+    const label = node('th');
+    label.scope = 'row';
+    label.append(button(habit.name, event => openTool('habit', event.currentTarget, habit.id), { className: 'habit-name', focus: `matrix-${habit.id}` }));
+    row.append(label);
+    for (const { date, status } of week.days) {
+      const td = row.insertCell();
+      if (date === today) td.classList.add('current-day');
+      const [symbol, meaning] = historyLabels[status];
+      if (date) td.append(button(symbol, event => openTool('result', event.currentTarget, { id: habit.id, date }), {
+        className: `history-cell ${status}`, label: `${habit.name}, ${shortDate.format(calendarDate(date))}: ${meaning}`,
+        focus: `matrix-${habit.id}-${date}`,
+      }));
+    }
+    row.insertCell().textContent = week.eligible ? `${week.successful}/${week.eligible}` : '—';
+  }
+  $('matrix').replaceChildren(body.rows.length ? table : node('p', 'No habits tracked this week.', 'muted'));
+}
+
+function renderMonth(habits) {
+  $('current-month').textContent = monthFormat.format(calendarDate(month));
+  $('previous-month').disabled = !offsetMonth(month, -1);
+  $('next-month').disabled = !offsetMonth(month, 1) || offsetMonth(month, 1) > today;
+  const cells = WEEKDAYS.map(day => node('span', day.slice(0, 2), 'calendar-heading'));
+  for (let n = 0; n < weekday(ordinal(month)); n += 1) cells.push(node('span'));
+  for (let date = month; date?.slice(0, 7) === month.slice(0, 7); date = addDays(date, 1)) {
+    const day = date;
+    const total = dayTotals(habits, day, today);
+    const individual = progressHabit && habits[0] ? statusAt(habits[0], day, today) : null;
+    const statuses = habits.map(habit => statusAt(habit, day, today));
+    const state = individual || (day > today ? 'future' : total.perfect ? 'success' : total.success ? 'partial'
+      : total.failure ? 'failure' : total.missed ? 'missed' : total.pending ? 'pending' :
+        statuses.includes('rest') ? 'rest' : 'inactive');
+    const [symbol, meaning] = historyLabels[state] ?? ['◐', 'Partly successful'];
+    const indicator = !individual && total.scheduled && day <= today ? `${symbol} ${total.success}/${total.scheduled}` : symbol;
+    const description = !individual && total.scheduled && day <= today
+      ? `${meaning}, ${total.success} of ${total.scheduled} successful, ${total.failure} explicit failures, ${total.missed} unmarked, ${total.pending} pending`
+      : meaning;
+    const cell = button(undefined, event => openTool('calendar', event.currentTarget, day), {
+      className: `calendar-cell ${state}${day === today ? ' current-day' : ''}`,
+      label: `${fullDate.format(calendarDate(day))}: ${description}`, focus: `month-${day}`,
+    });
+    cell.append(node('span', day.slice(-2).replace(/^0/, '')), node('small', indicator));
+    cells.push(cell);
+  }
+  $('month-grid').replaceChildren(...cells);
+}
+
+function openTool(name, trigger, value) {
+  $('more').open = false;
+  if (!$('tool-dialog').open) toolTrigger = trigger;
+  tool = { name, value };
+  showMessage('tool-message');
+  renderTool();
+  if (!$('tool-dialog').open) $('tool-dialog').showModal();
+}
+
+function management(archived) {
+  const habits = session.data.habits.filter(habit => isArchived(habit) === archived);
+  const list = node('ul', undefined, 'manage-list');
+  for (const habit of habits) {
+    const row = node('li');
+    const routine = session.data.grouped;
+    const siblings = routine ? habits.filter(item => item.routine === habit.routine) : habits;
+    const index = siblings.indexOf(habit);
+    const actions = node('div', undefined, 'controls');
+    row.append(node('strong', habit.name), actions);
+    if (archived) {
+      actions.append(button('Restore', () => persist(snapshot => store.save(snapshot,
+        data => restoreHabit(data, habit.id, localDate()))), { focus: `restore-${habit.id}` }),
+      button('Delete permanently', event => confirmAction({
+        title: 'Delete habit?',
+        description: `“${habit.name}” and its results will be permanently deleted from this save.`,
+        label: 'Delete habit', trigger: event.currentTarget,
+        run: previous => store.save(previous, data => deleteHabit(data, habit.id)), success: 'Habit deleted.',
+      }), { className: 'danger' }));
+    } else {
+      for (const direction of [-1, 1]) {
+        const label = direction < 0 ? 'Move up' : 'Move down';
+        actions.append(button(label, () => persist(snapshot => store.save(snapshot,
+          data => moveHabit(data, habit.id, direction, routine))), {
+          disabled: !siblings[index + direction], label: `${label} ${habit.name}`,
+          focus: `move-${habit.id}-${direction}`,
+        }));
+      }
+      actions.append(button('Edit', event => openHabit(habit, event.currentTarget), { focus: `edit-${habit.id}` }),
+        button('Archive', () => archive(habit)));
+    }
+    if (routine) row.append(node('span', habit.routine, 'muted'));
+    list.append(row);
+  }
+  return habits.length ? list : node('p', archived ? 'No archived habits.' : 'No active habits.', 'muted');
+}
+
+function archive(habit) {
+  persist(previous => store.save(previous, data => archiveHabit(data, habit.id, localDate())), {
+    success: 'Archived. Today’s schedule is preserved.',
+  });
+}
+
+function renderStarters(content) {
+  const form = node('form', undefined, 'starter-form');
+  for (const category of ['Morning', 'Physical routine', 'Digital discipline', 'Personal discipline']) {
+    const group = node('fieldset');
+    group.append(node('legend', category));
+    for (const starter of STARTERS.filter(item => item.category === category)) {
+      const label = node('label', undefined, 'starter-option');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.value = starter.id;
+      input.disabled = starterExists(session.data, starter);
+      label.append(input, node('span', `${starter.type === 'avoid' ? 'Avoid ' : ''}${starter.name}`),
+        node('small', input.disabled ? 'Added' : starter.routine, 'muted'));
+      group.append(label);
+    }
+    form.append(group);
+  }
+  const save = node('button', 'Add selected habits', 'primary');
+  save.type = 'submit';
+  save.disabled = true;
+  form.addEventListener('change', () => { save.disabled = !form.querySelector('input:checked'); });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const ids = Array.from(form.querySelectorAll('input:checked'), input => input.value);
+    if (!ids.length) return;
+    persist(previous => store.save(previous, data => ids.reduce((current, id) => addStarter(current, id, localDate()), data)),
+      { onSuccess: () => { $('tool-dialog').close(); setView('today'); } });
+  });
+  form.append(save);
+  content.append(form);
+}
+
+function maskLabel(mask) {
+  if (mask === EVERY_DAY) return 'Every day';
+  if (mask === 31) return 'Weekdays';
+  if (mask === 96) return 'Weekends';
+  if (!mask) return 'Inactive';
+  return WEEKDAYS.filter((_, i) => mask & (1 << i)).map(day => day.slice(0, 3)).join(', ');
+}
+
+function renderDetails(content, habit) {
+  const stats = cachedLifetime(habit);
+  const failures = Object.entries(habit.results).filter(([day, value]) => day <= today && value === FAILURE).length;
+  const seven = periodStats([habit], periodStart('7', today, [habit]), today, today);
+  const thirty = periodStats([habit], periodStart('30', today, [habit]), today, today);
+  const list = node('dl', undefined, 'detail-stats');
+  for (const [label, value] of [
+    ['Type', typeName(habit.type)], ['Routine', habit.routine], ['Schedule', maskLabel(scheduleAt(habit, today))],
+    ['Tracking since', shortDate.format(calendarDate(habit.start))],
+    ['Current streak', stats.current], ['Best streak', stats.longest], ['Successful', stats.successful],
+    ['Explicit failures', failures], ['Unmarked misses', stats.unsuccessful - failures],
+    ['Last 7 days', ratio(seven)], ['Last 30 days', ratio(thirty)], ['Lifetime', ratio(stats)],
+  ]) {
+    const pair = node('div');
+    pair.append(node('dt', label, 'muted'), node('dd', value));
+    list.append(pair);
+  }
+  for (const [title, text] of [['Success rule', habit.rule], ['Action cue', habit.cue], ['Replacement action', habit.replacement]]) {
+    if (text) content.append(node('h3', title), node('p', text));
+  }
+  if (recovery(habit, today) === 'recovered') content.append(node('p', 'Back on track.', 'muted'));
+  const actions = node('div', undefined, 'controls');
+  actions.append(button('View History', () => {
+    progressHabit = habit.id;
+    monday = weekStart(today);
+    month = today.slice(0, 7) + '-01';
+    $('tool-dialog').close();
+    setView('progress');
+    $('nav-progress').focus();
+  }));
+  if (!isArchived(habit)) actions.append(
+    button('Edit Habit', event => openHabit(habit, event.currentTarget)),
+    button('Move or reorder', event => openTool('manage', event.currentTarget)),
+    button('Archive', () => archive(habit)),
+  );
+  else actions.append(button('Manage archive', event => openTool('archive', event.currentTarget)));
+  content.append(list, actions);
+}
+
+function selectedSummary(habits, date) {
+  const summary = dayTotals(habits, date, today);
+  const day = calendarDate(date);
+  const dateText = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(day);
+  const rows = dailyRows(habits, date, today);
+  const sections = [
+    ['Completed', rows.filter(row => row.status === 'success')],
+    ['Unsuccessful', rows.filter(row => row.status === 'failure')],
+    [date === today ? 'Remaining' : 'Unmarked', rows.filter(row => row.status === 'pending' || row.status === 'missed')],
+  ];
+  const streaks = rows.map(({ habit }) => [habit.name, lifetimeStats(habit, date).current]).filter(([, count]) => count > 0);
+  return [
+    `DAILY DISCIPLINE — ${dateText.toUpperCase()}`, '',
+    `Scheduled: ${summary.scheduled}`, `Successful: ${summary.success}`,
+    `Unsuccessful: ${summary.failure}`, date === today ? `Pending: ${summary.pending}` : `Unmarked: ${summary.missed}`,
+    `Completion: ${summary.percent === null ? '—' : `${summary.percent}%`}`,
+    ...sections.flatMap(([heading, entries]) => entries.length ? ['', heading, ...entries.map(({ habit }) => `- ${habit.name}`)] : []),
+    ...(streaks.length ? ['', 'Current streaks', ...streaks.map(([name, count]) => `- ${name}: ${count}`)] : []),
+  ].join('\n');
+}
+
+async function copySummary(textarea) {
+  try {
+    await navigator.clipboard.writeText(textarea.value);
+    showMessage('tool-message', 'Summary copied.');
+  } catch {
+    textarea.focus();
+    textarea.select();
+    const copied = document.execCommand('copy');
+    showMessage('tool-message', copied ? 'Summary copied.' : 'Text selected. Use your device’s Copy command.');
+  }
+}
+
+function renderTool() {
+  if (!tool || !loaded()) return;
+  const content = $('tool-content');
+  const habits = session.data.habits;
+  const { name, value } = tool;
+  const date = name === 'result' ? value.date : name === 'calendar' || name === 'summary' ? value : null;
+  const habit = habits.find(item => item.id === (name === 'result' ? value.id : value));
+  $('backup').hidden = name !== 'backup';
+  $('tool-title').textContent = titleByTool[name] ?? (name === 'calendar' ? shortDate.format(calendarDate(date))
+    : name === 'alternative' ? 'Replacement action' : habit?.name ?? 'Habit');
+  content.replaceChildren();
+  switch (name) {
+    case 'backup':
+      renderBackup();
+      break;
+    case 'manage':
+    case 'archive':
+      content.append(management(name === 'archive'));
+      break;
+    case 'starters':
+      renderStarters(content);
+      break;
+    case 'preferences': {
+      const label = node('label', undefined, 'starter-option');
+      const checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = session.data.grouped;
+      checkbox.addEventListener('change', () => persist(previous =>
+        store.save(previous, data => ({ ...data, grouped: checkbox.checked }))));
+      label.append(checkbox, node('span', 'Group Today by routine'));
+      content.append(label);
+      break;
+    }
+    case 'habit':
+      if (habit) renderDetails(content, habit);
+      break;
+    case 'alternative':
+      if (habit) content.append(node('strong', habit.name), node('p', habit.replacement));
+      break;
+    case 'result': {
+      if (!habit) break;
+      const status = statusAt(habit, date, today);
+      content.append(node('p', `${fullDate.format(calendarDate(date))} · ${historyLabels[status][1]}`));
+      if (isScheduled(status)) {
+        const controls = node('div', undefined, 'controls');
+        controls.append(...resultButtons(habit, date, status, true));
+        content.append(controls);
+      }
+      if (value.fromCalendar) {
+        content.append(button('Back to date', event => openTool('calendar', event.currentTarget, date), { className: 'quiet' }));
+      }
+      break;
+    }
+    case 'calendar': {
+      const scope = progressHabit ? habits.filter(item => item.id === progressHabit) : habits;
+      const list = node('ul', undefined, 'manage-list');
+      for (const item of scope) {
+        const status = statusAt(item, date, date > today ? date : today);
+        if (status === 'inactive' && !progressHabit) continue;
+        const row = node('li');
+        const meaning = date > today && isScheduled(status) ? 'Scheduled · Future' : historyLabels[status][1];
+        row.append(node('strong', item.name), node('span', meaning, 'muted'));
+        if (date <= today && isScheduled(status)) row.append(button('Edit result',
+          event => openTool('result', event.currentTarget, { id: item.id, date, fromCalendar: true }),
+          { label: `Edit result for ${item.name}` }));
+        list.append(row);
+      }
+      content.append(list.children.length ? list : node('p', 'No tracked habits for this date.', 'muted'));
+      content.append(button('Open date in Today', () => {
+        $('tool-dialog').close();
+        view = 'today';
+        selectDay(date);
+        $('nav-today').focus();
+      }));
+      break;
+    }
+    case 'summary': {
+      const textarea = labeled(node('textarea'), 'Plain-text daily summary');
+      textarea.readOnly = true;
+      textarea.rows = 12;
+      textarea.value = selectedSummary(habits, date);
+      content.append(textarea, button('Copy Summary', () => copySummary(textarea), { className: 'primary' }));
+      break;
+    }
+  }
+  if ((name === 'result' || name === 'calendar') && recentAction) {
+    content.append(button('Undo', undo, { className: 'quiet' }));
+  }
+}
+
+function render() {
+  const key = document.activeElement?.dataset.focus;
+  const available = loaded();
+  $('tracker').hidden = !available;
+  $('add-habit').disabled = !available;
+  $('nav-today').disabled = !available;
+  $('nav-progress').disabled = !available || !session.data.habits.length;
+  $('more').hidden = !available;
+  $('recovery').hidden = !session || available;
+  if (available) {
+    const habits = session.data.habits;
+    const empty = !habits.length;
+    if (empty) view = 'today';
+    $('empty').hidden = !empty;
+    $('today-view').hidden = empty || view !== 'today';
+    $('progress-view').hidden = empty || view !== 'progress';
+    for (const section of ['today', 'progress']) {
+      if (view === section) $('nav-' + section).setAttribute('aria-current', 'page');
+      else $('nav-' + section).removeAttribute('aria-current');
+    }
+    if (!$('today-view').hidden) renderToday(habits);
+    if (!$('progress-view').hidden) renderProgress(habits);
+    if ($('tool-dialog').open) renderTool();
+  } else if (session) {
+    if ($('tool-dialog').open) $('tool-dialog').close();
+    const needsDownload = rawDownloaded !== session.raw;
+    $('recover-previous').disabled = session.newer || needsDownload || !session.rollback;
+    $('recover-import').disabled = session.newer || needsDownload;
+    $('recover-reset').disabled = session.newer || needsDownload;
+  }
+  if (key && !document.activeElement?.dataset.focus) focusAfterRender(key);
+}
+
+function updatePreview() {
+  const type = $('habit-type').value;
+  const schedule = $('schedule').value;
+  const custom = schedule === 'custom';
+  $('custom-days').hidden = !custom;
+  $('cue-label').hidden = type !== 'build';
+  $('replacement-label').hidden = type !== 'avoid';
+  const mask = custom ? [...$('weekdays').querySelectorAll('input:checked')].reduce((sum, input) => sum + Number(input.value), 0) : Number(schedule);
+  const name = $('habit-name').value.trim();
+  $('habit-preview').textContent = `${name ? `${name} · ` : ''}${typeName(type)} · ${mask ? maskLabel(mask) : 'Choose days'} · ${$('routine').value}`;
+}
+
+$('routine').replaceChildren(...ROUTINES.map(name => new Option(name, name)));
+$('period').replaceChildren(...PERIODS.map(([key, name]) => new Option(name, key)));
+$('legend').replaceChildren(...Object.entries(historyLabels).map(([status, [symbol, meaning]]) => {
+  const item = node('li');
+  item.append(node('span', symbol, status), node('span', meaning));
+  return item;
+}));
+$('nav-today').addEventListener('click', () => setView('today'));
+$('nav-progress').addEventListener('click', () => setView('progress'));
+$('first-habit').addEventListener('click', event => openHabit(null, event.currentTarget));
+$('empty-import').addEventListener('click', event => chooseBackup(event.currentTarget));
+$('habit-form').addEventListener('input', updatePreview);
+$('undo').addEventListener('click', undo);
+$('daily-copy').addEventListener('click', event => openTool('summary', event.currentTarget, selected));
+$('tool-dialog').addEventListener('close', () => {
+  tool = null;
+  if (document.activeElement !== $('nav-progress') && document.activeElement !== $('nav-today')) focusTrigger(toolTrigger);
+});
+for (const control of document.querySelectorAll('[data-tool]')) {
+  control.addEventListener('click', event => openTool(control.dataset.tool,
+    control.closest('#more')?.querySelector('summary') ?? event.currentTarget));
+}
+document.addEventListener('click', event => {
+  for (const menu of document.querySelectorAll('.menu[open]')) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  const openedMenu = document.activeElement?.closest('.menu[open]');
+  if (openedMenu) {
+    openedMenu.open = false;
+    openedMenu.querySelector('summary').focus();
+  }
+});
+$('previous-day').addEventListener('click', () => selectDay(addDays(selected, -1)));
+$('next-day').addEventListener('click', () => selectDay(addDays(selected, 1)));
+$('today').addEventListener('click', () => selectDay(today));
+$('date-picker').addEventListener('change', event => selectDay(event.target.value));
+$('date-picker').addEventListener('click', event => {
+  try { event.target.showPicker?.(); } catch { /* Native input remains available. */ }
+});
+$('period').addEventListener('change', event => { period = event.target.value; render(); });
+$('habit-filter').addEventListener('change', event => { progressHabit = event.target.value; render(); });
+for (const [name, delta] of [['previous', -1], ['current', 0], ['next', 1]]) {
+  $(name + '-week').addEventListener('click', () => {
+    monday = delta ? addDays(monday, delta * 7) : weekStart(today);
+    render();
+  });
+  $(name + '-month').addEventListener('click', () => {
+    month = delta ? offsetMonth(month, delta) : today.slice(0, 7) + '-01';
+    render();
+  });
+}
+load();
+refreshClock();
+if (session?.data && session.raw) {
+  const initial = JSON.parse(session.raw);
+  if (initial.data.version === 1 || initial.rollback?.version === 1) {
+    persist(previous => store.migrate(previous), {
+      errorPrefix: 'The original save could not be upgraded. ',
+    });
+  }
 }
