@@ -15,11 +15,26 @@
 <body>
   <main>
     <header class="page-header">
-      <div>
+      <div class="header-inner">
         <h1>Daily Discipline</h1>
-        <p class="muted"><time id="current-date"></time></p>
+        <nav aria-label="Main navigation">
+          <button id="nav-today" aria-current="page">Today</button>
+          <button id="nav-progress">Progress</button>
+        </nav>
+        <div class="header-actions">
+          <button id="add-habit" class="primary" disabled>Add Habit</button>
+          <details class="menu" id="more">
+            <summary aria-label="More tools">More <span aria-hidden="true">⌄</span></summary>
+            <div class="menu-items">
+              <button data-tool="manage">Manage Habits</button>
+              <button data-tool="archive">Archived Habits</button>
+              <button data-tool="starters">Starter Habits</button>
+              <button data-tool="backup">Data &amp; Backup</button>
+              <button data-tool="preferences">Preferences</button>
+            </div>
+          </details>
+        </div>
       </div>
-      <button id="add-habit" class="primary" type="button" disabled>Add habit</button>
     </header>
     <noscript><p class="notice warning">Enable JavaScript to use Daily Discipline.</p></noscript>
     <p id="storage-message" class="notice warning" role="alert" hidden></p>
@@ -36,82 +51,85 @@
     </section>
 
     <div id="tracker" hidden>
-      <section class="panel" aria-labelledby="daily-heading">
+      <section id="empty" class="empty-state" hidden>
+        <h2>Start with one habit</h2>
+        <p>Build a good habit or avoid one you want to leave behind.</p>
+        <button id="first-habit" class="primary">Create My First Habit</button>
+        <button data-tool="starters">Choose Starter Habits</button>
+        <button id="empty-import">Import Existing Backup</button>
+      </section>
+      <section id="today-view" aria-label="Daily tracking">
+        <div class="date-nav">
+          <button id="previous-day" aria-label="Previous day">‹</button>
+          <label class="date-field"><time id="selected-date"></time><span aria-hidden="true">⌄</span>
+            <input id="date-picker" type="date" aria-label="Record date" min="0001-01-01" max="9999-12-31">
+          </label>
+          <button id="next-day" aria-label="Next day">›</button>
+          <button id="today" class="quiet" hidden>Return to Today</button>
+        </div>
+        <div id="date-strip" class="date-strip" aria-label="Selected week"></div>
+        <section id="daily-summary" class="daily-summary" aria-label="Daily totals"></section>
+        <div class="list-tools">
+          <div id="filters" class="filters" aria-label="Filter scheduled habits"></div>
+          <button id="undo" class="quiet" disabled>Undo</button>
+        </div>
+        <div id="habits"></div>
+        <details id="rest" hidden><summary id="rest-title">Rest Today</summary><ul id="rest-list"></ul></details>
+        <button id="daily-copy" class="quiet daily-copy">Daily Summary</button>
+      </section>
+      <section id="progress-view" aria-label="Progress" hidden>
         <div class="section-heading">
-          <div>
-            <h2 id="daily-heading">Daily record</h2>
-            <p class="muted"><time id="selected-date"></time></p>
-          </div>
-          <div class="controls" role="group" aria-label="Choose record date">
-            <button id="previous-day" type="button">Previous day</button>
-            <button id="today" type="button">Today</button>
-            <button id="next-day" type="button">Next day</button>
-            <input id="date-picker" type="date" aria-label="Record date" min="0001-01-01" max="9999-12-31" required>
+          <h2>Progress</h2>
+          <div class="controls">
+            <select id="period" aria-label="Overview period"></select>
+            <select id="habit-filter" aria-label="Filter progress by habit"></select>
           </div>
         </div>
-        <dl id="daily-summary" class="daily-summary" aria-label="Daily totals"></dl>
-        <p id="daily-empty" class="muted" hidden></p>
-      </section>
-
-      <section class="week" aria-labelledby="week-heading">
-        <div class="section-heading">
-          <div>
-            <h2 id="week-heading">Weekly history</h2>
-            <p id="week-range" class="muted"></p>
-          </div>
-          <div class="controls" role="group" aria-label="Choose history week">
-            <button id="previous-week" type="button">Previous week</button>
-            <button id="current-week" type="button">Current week</button>
-            <button id="next-week" type="button">Next week</button>
-          </div>
-        </div>
-        <p><span class="muted">Combined consistency</span> <strong id="combined"></strong></p>
-        <ul id="legend" class="legend" aria-label="History symbols"></ul>
-      </section>
-
-      <section aria-label="Habits">
-        <p id="habits-empty" class="empty" hidden></p>
-        <ul id="habits" class="habit-list"></ul>
-      </section>
-
-      <div class="settings">
-        <details class="panel" id="manage">
-          <summary>Manage habits</summary>
-          <div class="details-body">
-            <p class="muted">Schedule changes and archiving take effect tomorrow.</p>
-            <ul id="active-habits" class="manage-list"></ul>
-            <details id="starter-details">
-              <summary>Starter habits</summary>
-              <ul id="starters" class="starter-list"></ul>
-            </details>
-          </div>
-        </details>
-        <details class="panel" id="archive">
-          <summary>Archive <span id="archive-count" class="muted"></span></summary>
-          <div class="details-body">
-            <p class="muted">Restore a habit to resume tracking today.</p>
-            <ul id="archived-habits" class="manage-list"></ul>
-          </div>
-        </details>
-        <details class="panel" id="backup">
-          <summary>Data &amp; backup</summary>
-          <div class="details-body">
-            <dl class="backup-meta">
-              <div><dt>Last backup export</dt><dd id="last-export"></dd></div>
-              <div><dt>Approximate storage</dt><dd id="storage-size"></dd></div>
-              <div><dt>Offline access</dt><dd id="offline-status">Preparing</dd></div>
-            </dl>
-            <div class="controls">
-              <button id="export-backup" type="button">Export JSON</button>
-              <button id="import-backup" type="button">Import JSON</button>
-              <button id="restore-save" type="button">Restore previous save</button>
-              <button id="reset-data" class="danger" type="button">Reset all data</button>
+        <div id="overview" class="overview"></div>
+        <section class="progress-section" aria-labelledby="weekly-heading">
+          <div class="section-heading"><h3 id="weekly-heading">Weekly history</h3>
+            <div class="controls date-controls">
+              <button id="previous-week" aria-label="Previous week">‹</button>
+              <button id="current-week" title="Return to current week"></button>
+              <button id="next-week" aria-label="Next week">›</button>
             </div>
           </div>
-        </details>
-      </div>
+          <div id="matrix" class="matrix"></div>
+          <details class="legend"><summary>History symbols</summary><ul id="legend"></ul></details>
+        </section>
+        <section class="progress-section" aria-labelledby="monthly-heading">
+          <div class="section-heading"><h3 id="monthly-heading">Monthly calendar</h3>
+            <div class="controls date-controls">
+              <button id="previous-month" aria-label="Previous month">‹</button>
+              <button id="current-month" title="Return to current month"></button>
+              <button id="next-month" aria-label="Next month">›</button>
+            </div>
+          </div>
+          <div id="month-grid" class="month-grid"></div>
+        </section>
+        <section id="insights" class="progress-section" hidden><h3>Insights</h3><ul id="observations"></ul></section>
+      </section>
     </div>
   </main>
+
+  <dialog id="tool-dialog" aria-labelledby="tool-title">
+    <div class="section-heading"><h2 id="tool-title"></h2><form method="dialog"><button aria-label="Close panel">×</button></form></div>
+    <p id="tool-message" class="notice" role="status" hidden></p>
+    <div id="tool-content"></div>
+    <section id="backup" hidden>
+      <dl class="backup-stats">
+        <div><dt>Last backup export</dt><dd id="last-export"></dd></div>
+        <div><dt>Approximate storage</dt><dd id="storage-size"></dd></div>
+        <div><dt>Offline access</dt><dd id="offline-status">Preparing</dd></div>
+      </dl>
+      <div class="controls">
+        <button id="export-backup" type="button">Export JSON</button>
+        <button id="import-backup" type="button">Import JSON</button>
+        <button id="restore-save" type="button">Restore previous save</button>
+        <button id="reset-data" class="danger" type="button">Reset all data</button>
+      </div>
+    </section>
+  </dialog>
 
   <input id="backup-file" type="file" accept=".json,application/json" hidden>
 
@@ -120,18 +138,25 @@
       <h2 id="habit-dialog-title"></h2>
       <label for="habit-name">Name</label>
       <input id="habit-name" name="name" maxlength="100" required autofocus>
-      <label for="success-rule">Success rule <span class="muted">(optional)</span></label>
-      <textarea id="success-rule" name="rule" rows="2" maxlength="250"></textarea>
-      <label for="habit-type">Type</label>
-      <select id="habit-type" name="type">
-        <option value="build">Build</option>
-        <option value="avoid">Avoid</option>
-      </select>
-      <p id="habit-type-help" class="muted"></p>
-      <fieldset>
-        <legend>Scheduled days</legend>
-        <div id="weekdays" class="weekday-options"></div>
-      </fieldset>
+      <div class="form-grid">
+        <label><span id="habit-type-label">Type</span><select aria-labelledby="habit-type-label" id="habit-type" aria-describedby="habit-type-help">
+          <option value="build">Build</option><option value="avoid">Avoid</option>
+        </select></label>
+        <label><span id="schedule-label">Schedule</span><select aria-labelledby="schedule-label" id="schedule">
+          <option value="127">Every day</option><option value="31">Weekdays</option>
+          <option value="96">Weekends</option><option value="custom">Custom days</option>
+        </select></label>
+        <label><span id="routine-label">Routine group</span><select aria-labelledby="routine-label" id="routine"></select></label>
+      </div>
+      <fieldset id="custom-days" hidden><legend>Scheduled days</legend><div id="weekdays" class="weekday-options"></div></fieldset>
+      <details id="habit-extra">
+        <summary>Additional details</summary>
+        <label>Success rule<textarea id="success-rule" rows="2" maxlength="250"></textarea></label>
+        <label id="cue-label">Action cue<textarea id="cue" rows="2" maxlength="250"></textarea></label>
+        <label id="replacement-label">Replacement action<textarea id="replacement" rows="2" maxlength="250"></textarea></label>
+      </details>
+      <p id="habit-preview" class="preview"></p>
+      <p id="habit-type-help" class="muted" hidden></p>
       <p id="habit-form-error" class="form-error" role="alert" hidden></p>
       <div class="controls dialog-actions">
         <button id="cancel-habit" type="button">Cancel</button>

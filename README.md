@@ -1,56 +1,39 @@
 # Daily Discipline
 
-Daily Discipline is a personal habit tracker that runs in your browser and works offline after setup. It starts empty. Add your own habits or select examples individually under **Manage habits → Starter habits**.
+Daily Discipline is a private, offline habit tracker. Open **Today** to see what is scheduled and record each result in one tap. Open **Progress** to review patterns and correct past entries.
 
-## Record a day
+## Track your habits
 
-- **Build** tracks a behavior you want to do. Choose **Done** or **Missed**.
-- **Avoid** tracks a behavior you want to skip. Choose **Avoided** or **Slipped**.
-- Tap a result in the habit row. Pick the other result to correct it or use **Clear** to return it to unmarked. Use the date controls to correct past records.
-- Under **Manage habits**, edit names, rules, and schedules or change display order. The type is fixed when you create a habit. Schedule changes and archiving take effect the following local day. Restore a habit from **Archive** to resume tracking today. Export a backup before permanently deleting a habit you may want back.
+- Choose **Add Habit** to create a **Build** habit such as Exercise or an **Avoid** habit such as Instagram Reels. Set a daily, weekday, weekend or custom schedule. Use **More → Starter Habits** to choose several suggestions at once.
+- Organize habits into **Morning**, **Daytime**, **Evening** or **Anytime**. Use **Manage Habits** to reorder them or **Preferences** for one ungrouped list. Editing a schedule applies to future days starting tomorrow.
+- Add a success rule, an action cue for a Build habit or a replacement action for an Avoid habit under **Additional details**. Tap a habit name for its full plan and statistics. **Show alternative** opens the replacement action.
+- Tap **Done** or **Missed** for a Build habit, or **Avoided** or **Slipped** for an Avoid habit. Tap the opposite outcome to correct it, choose **Clear result** from the row menu to unmark it, or use **Undo** for your latest check-in.
+- **Remaining** shows unmarked habits. **Rest Today** lists unscheduled habits separately. A pending habit may show what happened on its previous scheduled opportunity so you can pick up where you left off.
+- Use **Daily Summary** to copy the selected date’s results and streaks as plain text.
 
-## How the numbers work
+## Review your progress
 
-Daily completion is successes divided by all habits scheduled on the selected date. An unmarked scheduled day is **pending** today and **missed** once that local day has passed. Explicit failures retain their own status. Future dates, rest days, and inactive dates are read-only.
+Use the weekly matrix or monthly calendar to inspect results. Open a scheduled date or matrix cell to correct its result. Future dates are read-only. The overview supports any individual habit, including archived habits, and periods from one week to lifetime.
 
-The weekly overview runs Monday through Sunday. Weekly and lifetime consistency count all past scheduled opportunities, including unmarked misses, plus today's recorded results. Today's pending habits, future dates, rest days, and inactive dates are excluded. Combined consistency divides total successes by total opportunities across habits. A dash means there are zero eligible opportunities.
+**Daily completion** divides successes by everything scheduled for the date. **Consistency** divides successes by eligible opportunities across the selected period. Today’s unmarked results are excluded from consistency until you record them or the day passes. Past unmarked opportunities and explicit failures count separately. A perfect day requires at least one scheduled habit and an explicit success for every scheduled habit.
 
-Streaks count consecutive successful scheduled opportunities. An explicit failure or a past unmarked scheduled day breaks the streak. A pending day, a rest day, and a schedule change preserve any preceding streak. A full archived day resets the current streak and preserves the historical best. Historical corrections update the totals and streaks.
+## Backups, upgrades and offline use
 
-## Publish and use offline
+Open **More → Data & Backup** to export JSON, preview and import a backup, or restore the previous save. Export periodically because your records live in this browser. Import and reset preserve one previous save for rollback. Reset requires typing `RESET`. If a save is unreadable, download its raw data from the recovery screen before replacing it.
 
-1. In the GitHub repository, open **Settings → Pages**.
-2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
-3. Choose **main** and **/(root)**, then click **Save**.
-4. Open the site after GitHub finishes deploying. [Daily Discipline on GitHub Pages](https://bharath130606.github.io/daily-discipline/)
+v1.1 upgrades the original save and rollback in place and accepts v1.0 JSON backups. Existing habits start in **Anytime**, with empty additional action fields. If an older tab reports an unreadable save after an upgrade, close older Daily Discipline tabs and reopen the app. If an upgrade cannot be written, the original save remains available for export.
 
-Load the site online once and check **Data & backup → Offline access** for **Ready on this browser**. Bookmark the same address and reopen it in that browser offline. Optional installation is available through **Install app** or **Add to Home Screen** on supported desktop and Android browsers. On iPhone, open the site in Safari and use **Share → Add to Home Screen**. Open the installed copy online once to check offline readiness and use import if it has a separate save.
+After **Data & Backup** reports offline readiness, you can reopen the app without a network connection. Installation is optional. Use your browser’s **Install app** or **Add to Home Screen** option when available.
 
-A new app version takes over after existing tracker tabs or app windows close. Reload online to check for updates. Your save remains in browser storage.
+## An everyday routine
 
-## Back up, transfer, and recover
+- **Morning** – Check today’s schedule and work through your morning habits.
+- **Throughout the day** – Record successful and unsuccessful outcomes as they happen.
+- **Before sleeping** – Open **Remaining** and review unfinished habits.
+- **Once a week** – Open **Progress** and adjust a routine, cue or environment where you see repeated difficulty.
 
-- In **Data & backup**, choose **Export JSON** and keep the dated file somewhere separate from the browser. Backups include habit order, schedules, archive history, and recorded results.
-- To transfer to another device, move the JSON file there and choose **Import JSON**. Review the habit and result counts before you confirm replacement. Export first from the destination if you want a separate copy of its data.
-- **Restore previous save** swaps back the save preserved by the most recent import, reset, or restore. **Reset all data** requires typing `RESET`. Each replacement and its rollback are saved together. If the browser cannot store both, the app keeps the existing save.
-- If a save is unreadable, download its raw contents and keep the file. Use **Recover previous save** if available, **Import backup** with a valid JSON export, or **Start fresh** to replace the unreadable save with an empty tracker.
+## Run and deploy
 
-Data belongs to the current browser profile and site origin. Clearing site data, private browsing, storage eviction, or losing the device can remove the save and the offline copy. The browser sets the storage quota, which also applies to the rollback snapshot. Devices are independent and use manual JSON transfer. Dates follow the device's local clock and timezone.
+Run `node --test` from the repository root. For local use, serve the repository over HTTP, for example with `python3 -m http.server 3000`. To verify GitHub Pages behavior, serve its parent directory and open `/daily-discipline/`.
 
-## Develop locally
-
-Use a current Node.js release to run the dependency-free tests from the repository root.
-
-```sh
-node --test
-```
-
-Run a static server from the parent directory of the `daily-discipline` checkout to exercise the same project path as GitHub Pages.
-
-```sh
-python3 -m http.server 4173 --bind 127.0.0.1
-```
-
-Open the project path over localhost. Service workers require a secure context such as HTTPS or localhost. [Local tracker](http://localhost:4173/daily-discipline/)
-
-When changing shipped assets, bump the offline cache version in `sw.js`.
+Deploy the static files from the repository root through GitHub Pages. All runtime URLs are relative to `/daily-discipline/`. No build step, account or external service is required.

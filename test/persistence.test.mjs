@@ -52,7 +52,7 @@ test('full backup round trip preserves Unicode, IDs, history, sparse records and
   const text = makeBackup(data, EXPORTED);
   assert.equal(JSON.parse(text).exportedAt, EXPORTED);
   assert.equal(JSON.parse(text).app, 'daily-discipline');
-  assert.equal(JSON.parse(text).version, 1);
+  assert.equal(JSON.parse(text).version, 2);
   assert.deepEqual(readBackup(text), data);
   assert.equal(resultCount(readBackup(text)), 2);
   const { store } = setup();
@@ -76,7 +76,7 @@ test('corrupt JSON, unrelated files and unsupported schema versions are rejected
   assert.throws(() => readBackup('null'), /supported version/);
   assert.throws(() => readBackup('{"habits":[]}'), /supported version/);
   assert.throws(() => readBackup(fileWith(file => { file.app = 'other'; })), /supported version/);
-  assert.throws(() => readBackup(fileWith(file => { file.version = 2; })), /supported version/);
+  assert.throws(() => readBackup(fileWith(file => { file.version = 99; })), /supported version/);
   assert.throws(() => readBackup(fileWith(file => { file.exportedAt = '2026-02-29T18:00:00.000Z'; })), /supported version/);
   assert.throws(() => readBackup(fileWith(file => { file.unexpected = {}; })), /structure/);
   assert.throws(() => readBackup(fileWith(file => { file.lastExport = 0; })), /backup information/);

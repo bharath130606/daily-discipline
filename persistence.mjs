@@ -1,4 +1,4 @@
-import { APP_ID, SCHEMA, emptyData, validTimestamp, validateData } from './model.mjs';
+import { APP_ID, SCHEMA, emptyData, migrateData, record, validTimestamp } from './model.mjs';
 
 export const SAVE_KEY = 'daily-discipline:save:v1';
 
@@ -13,11 +13,11 @@ export function readBackup(text) {
   } catch {
     throw new Error('This file is not valid JSON.');
   }
-  if (!file || file.app !== APP_ID || file.version !== SCHEMA || !validTimestamp(file.exportedAt)) {
+  if (!file || file.app !== APP_ID || ![1, SCHEMA].includes(file.version) || !validTimestamp(file.exportedAt)) {
     throw new Error('Choose a Daily Discipline JSON backup with a supported version.');
   }
   const { exportedAt, ...data } = file;
-  return validateData(data);
+  return migrateData(data);
 }
 
 export function resultCount(data) {
@@ -53,12 +53,15 @@ export function createStore(getStorage) {
     let rollback = null;
     try {
       envelope = JSON.parse(raw);
-      if (envelope?.rollback != null) rollback = validateData(envelope.rollback);
+      if (envelope?.data?.app === APP_ID && envelope.data.version > SCHEMA) {
+        return { raw, data: null, rollback: null, newer: true };
+      }
+      if (envelope?.rollback != null) rollback = migrateData(envelope.rollback);
       if (!envelope || Object.keys(envelope).length !== 2
         || !Object.hasOwn(envelope, 'data') || !Object.hasOwn(envelope, 'rollback')) {
         throw new Error('Invalid save container.');
       }
-      return { raw, data: validateData(envelope.data), rollback };
+      return { raw, data: migrateData(envelope.data), rollback };
     } catch {
       return { raw, data: null, rollback };
     }
@@ -82,6 +85,16 @@ export function createStore(getStorage) {
     return { raw, data, rollback };
   }
 
+  function migrate(previous) {
+    requireSave(previous);
+    return commit(previous, previous.data, previous.rollback);
+  }
+
+  function undo(previous, action, today) {
+    if (previous.raw !== action.raw) throw staleSave();
+    return save(previous, data => record(data, action.id, action.day, action.before, today));
+  }
+
   function requireSave(previous) {
     if (!previous.data) throw new Error('Use the recovery controls for this unreadable save.');
   }
@@ -95,21 +108,21 @@ export function createStore(getStorage) {
 
   function replace(previous, data) {
     requireSave(previous);
-    return commit(previous, validateData(data), validateData(previous.data));
+    return commit(previous, migrateData(data), migrateData(previous.data));
   }
 
   function restore(previous) {
     requireSave(previous);
     if (!previous.rollback) throw new Error('There is no previous save to restore.');
-    return commit(previous, validateData(previous.rollback), validateData(previous.data));
+    return commit(previous, migrateData(previous.rollback), migrateData(previous.data));
   }
 
   function recover(previous, data) {
-    if (previous.data || previous.raw === null) throw new Error('There is no unreadable save to recover.');
-    return commit(previous, validateData(data), previous.rollback);
+    if (previous.newer || previous.data || previous.raw === null) throw new Error('There is no unreadable save to recover.');
+    return commit(previous, migrateData(data), previous.rollback);
   }
 
-  return { read, save, replace, restore, recover };
+  return { read, save, replace, restore, recover, migrate, undo };
 }
 
 export function withSaveLock(locks, callback) {
