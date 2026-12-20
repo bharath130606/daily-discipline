@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="A personal, offline habit tracker.">
+  <title>Daily Discipline</title>
+  <link rel="icon" href="./icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>Daily Discipline</h1>
+        <p class="muted"><time id="current-date"></time></p>
+      </div>
+      <button id="add-habit" class="primary" type="button" disabled>Add habit</button>
+    </header>
+    <noscript><p class="notice warning">Enable JavaScript to use Daily Discipline.</p></noscript>
+    <p id="storage-message" class="notice warning" role="alert" hidden></p>
+    <p id="message" class="notice" role="status" hidden></p>
+    <section id="recovery" class="panel" aria-labelledby="recovery-title" hidden>
+      <h2 id="recovery-title">Recover saved data</h2>
+      <p>Download the unreadable save and keep it. You can then restore a previous save if available, import a valid backup, or start with an empty tracker.</p>
+      <div class="controls">
+        <button id="download-raw" type="button">Download raw data</button>
+        <button id="recover-previous" type="button" disabled>Recover previous save</button>
+        <button id="recover-import" type="button" disabled>Import backup</button>
+        <button id="recover-reset" class="danger" type="button" disabled>Start fresh</button>
+      </div>
+    </section>
+
+    <div id="tracker" hidden>
+      <section class="panel" aria-labelledby="daily-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="daily-heading">Daily record</h2>
+            <p class="muted"><time id="selected-date"></time></p>
+          </div>
+          <div class="controls" role="group" aria-label="Choose record date">
+            <button id="previous-day" type="button">Previous day</button>
+            <button id="today" type="button">Today</button>
+            <button id="next-day" type="button">Next day</button>
+            <input id="date-picker" type="date" aria-label="Record date" min="0001-01-01" max="9999-12-31" required>
+          </div>
+        </div>
+        <dl id="daily-summary" class="daily-summary" aria-label="Daily totals"></dl>
+        <p id="daily-empty" class="muted" hidden></p>
+      </section>
+
+      <section class="week" aria-labelledby="week-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="week-heading">Weekly history</h2>
+            <p id="week-range" class="muted"></p>
+          </div>
+          <div class="controls" role="group" aria-label="Choose history week">
+            <button id="previous-week" type="button">Previous week</button>
+            <button id="current-week" type="button">Current week</button>
+            <button id="next-week" type="button">Next week</button>
+          </div>
+        </div>
+        <p><span class="muted">Combined consistency</span> <strong id="combined"></strong></p>
+        <ul id="legend" class="legend" aria-label="History symbols"></ul>
+      </section>
+
+      <section aria-label="Habits">
+        <p id="habits-empty" class="empty" hidden></p>
+        <ul id="habits" class="habit-list"></ul>
+      </section>
+
+      <div class="settings">
+        <details class="panel" id="manage">
+          <summary>Manage habits</summary>
+          <div class="details-body">
+            <p class="muted">Schedule changes and archiving take effect tomorrow.</p>
+            <ul id="active-habits" class="manage-list"></ul>
+            <details id="starter-details">
+              <summary>Starter habits</summary>
+              <ul id="starters" class="starter-list"></ul>
+            </details>
+          </div>
+        </details>
+        <details class="panel" id="archive">
+          <summary>Archive <span id="archive-count" class="muted"></span></summary>
+          <div class="details-body">
+            <p class="muted">Restore a habit to resume tracking today.</p>
+            <ul id="archived-habits" class="manage-list"></ul>
+          </div>
+        </details>
+        <details class="panel" id="backup">
+          <summary>Data &amp; backup</summary>
+          <div class="details-body">
+            <dl class="backup-meta">
+              <div><dt>Last backup export</dt><dd id="last-export"></dd></div>
+              <div><dt>Approximate storage</dt><dd id="storage-size"></dd></div>
+              <div><dt>Offline access</dt><dd id="offline-status">Preparing</dd></div>
+            </dl>
+            <div class="controls">
+              <button id="export-backup" type="button">Export JSON</button>
+              <button id="import-backup" type="button">Import JSON</button>
+              <button id="restore-save" type="button">Restore previous save</button>
+              <button id="reset-data" class="danger" type="button">Reset all data</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </main>
+
+  <input id="backup-file" type="file" accept=".json,application/json" hidden>
+
+  <dialog id="habit-dialog" aria-labelledby="habit-dialog-title">
+    <form id="habit-form">
+      <h2 id="habit-dialog-title"></h2>
+      <label for="habit-name">Name</label>
+      <input id="habit-name" name="name" maxlength="100" required autofocus>
+      <label for="success-rule">Success rule <span class="muted">(optional)</span></label>
+      <textarea id="success-rule" name="rule" rows="2" maxlength="250"></textarea>
+      <label for="habit-type">Type</label>
+      <select id="habit-type" name="type">
+        <option value="build">Build</option>
+        <option value="avoid">Avoid</option>
+      </select>
+      <p id="habit-type-help" class="muted"></p>
+      <fieldset>
+        <legend>Scheduled days</legend>
+        <div id="weekdays" class="weekday-options"></div>
+      </fieldset>
+      <p id="habit-form-error" class="form-error" role="alert" hidden></p>
+      <div class="controls dialog-actions">
+        <button id="cancel-habit" type="button">Cancel</button>
+        <button id="save-habit" class="primary" type="submit">Save habit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form id="confirm-form">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <label id="confirm-label" for="confirm-input" hidden>Type RESET to confirm</label>
+      <input id="confirm-input" autocomplete="off" hidden>
+      <p id="confirm-error" class="form-error" role="alert" hidden></p>
+      <div class="controls dialog-actions">
+        <button id="cancel-confirm" type="button" autofocus>Cancel</button>
+        <button id="confirm-action" class="danger" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
